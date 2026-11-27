@@ -62,6 +62,28 @@ class EconomicPrize:
 
 
 @dataclass(frozen=True, slots=True)
+class KnownPayout:
+    """Revenue and published prize details for one ticket column."""
+
+    revenue_cents: int
+    prize_category: PrizeCategory | None = None
+    prize_state: KnownPrizeState | None = None
+    winner_count: int | None = None
+    unit_payout_cents: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownPayout:
+    """Published details and the reason a column's payout cannot be determined."""
+
+    prize_category: PrizeCategory
+    reason: UnpricedReason
+    prize_state: UnknownPrizeState | None = None
+    winner_count: int | None = None
+    unit_payout_cents: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class EligibleEconomicDrawSource:
     """Matched fixtures and prize records for an eligible draw."""
 
@@ -275,6 +297,42 @@ def prize_for(source: EligibleEconomicDrawSource, category: PrizeCategory) -> Ec
     return next((prize for prize in source.prizes if prize.category == category), None)
 
 
+def payout_for_hits(source: EligibleEconomicDrawSource, hits: int) -> KnownPayout | UnknownPayout:
+    """Resolve one column's payout from its hit count and the draw's published prizes."""
+    if hits < 10:
+        return KnownPayout(revenue_cents=0)
+
+    category = cast(PrizeCategory, str(hits))
+    prize = prize_for(source, category)
+    if prize is None:
+        return UnknownPayout(prize_category=category, reason="missing_prize_category")
+
+    if prize.state == "paid":
+        if prize.unit_payout_cents is None:
+            raise ValueError(f"Paid category {source.draw_key}/{category} has no unit payout")
+        revenue_cents = prize.unit_payout_cents
+    elif prize.state == "unpaid":
+        revenue_cents = 0
+    elif prize.state in ("no_winners", "rollover", "pending"):
+        return UnknownPayout(
+            prize_category=category,
+            prize_state=prize.state,
+            winner_count=prize.winner_count,
+            unit_payout_cents=prize.unit_payout_cents,
+            reason="counterfactual_payout_unknown",
+        )
+    else:
+        raise ValueError(f"Draw {source.draw_key} has unsupported prize state: {prize.state!r}")
+
+    return KnownPayout(
+        revenue_cents=revenue_cents,
+        prize_category=category,
+        prize_state=prize.state,
+        winner_count=prize.winner_count,
+        unit_payout_cents=prize.unit_payout_cents,
+    )
+
+
 def economic_selection_fingerprint(sources: tuple[EconomicDrawSource, ...]) -> str:
     """Hash the draw selection used to evaluate ticket strategies."""
     config = {
@@ -318,7 +376,7 @@ def evaluate_single_market_favorite(
     db: Database,
     allow_match_closing_proxy: bool = False,
 ) -> EconomicEvaluation:
-    """Price one market-favorite ticket per eligible historical draw."""
+    """Evaluate the stake and payout of one market-favorite column per eligible draw."""
     sources = load_economic_draw_sources(db, allow_match_closing_proxy)
     model = MarketFavoriteModel()
     draw_results: list[EconomicDrawResult] = []
@@ -336,114 +394,47 @@ def evaluate_single_market_favorite(
             predicted == actual
             for predicted, actual in zip(ticket_signs, actual_signs, strict=True)
         )
-        if hits < 10:
+        payout = payout_for_hits(source, hits)
+        if isinstance(payout, UnknownPayout):
             draw_results.append(
-                PricedEconomicDraw(
-                    source.draw_key,
-                    source.draw_date,
-                    14,
-                    source.observation_fingerprint_sha256,
-                    source.totals_status,
-                    hits,
-                    ticket_signs,
-                    actual_signs,
-                    None,
-                    None,
-                    None,
-                    None,
-                    75,
-                    0,
-                    -75,
+                UnpricedEconomicDraw(
+                    draw_key=source.draw_key,
+                    draw_date=source.draw_date,
+                    covered_matches=14,
+                    observation_fingerprint_sha256=source.observation_fingerprint_sha256,
+                    totals_status=source.totals_status,
+                    hits=hits,
+                    ticket_signs=ticket_signs,
+                    actual_signs=actual_signs,
+                    prize_category=payout.prize_category,
+                    prize_state=payout.prize_state,
+                    winner_count=payout.winner_count,
+                    unit_payout_cents=payout.unit_payout_cents,
+                    cost_cents=TICKET_COST_CENTS,
+                    reason=payout.reason,
                 )
             )
             continue
 
-        category = cast(PrizeCategory, str(hits))
-        prize = prize_for(source, category)
-        if prize is None:
-            draw_results.append(
-                UnpricedEconomicDraw(
-                    source.draw_key,
-                    source.draw_date,
-                    14,
-                    source.observation_fingerprint_sha256,
-                    source.totals_status,
-                    hits,
-                    ticket_signs,
-                    actual_signs,
-                    category,
-                    None,
-                    None,
-                    None,
-                    75,
-                    "missing_prize_category",
-                )
+        draw_results.append(
+            PricedEconomicDraw(
+                draw_key=source.draw_key,
+                draw_date=source.draw_date,
+                covered_matches=14,
+                observation_fingerprint_sha256=source.observation_fingerprint_sha256,
+                totals_status=source.totals_status,
+                hits=hits,
+                ticket_signs=ticket_signs,
+                actual_signs=actual_signs,
+                prize_category=payout.prize_category,
+                prize_state=payout.prize_state,
+                winner_count=payout.winner_count,
+                unit_payout_cents=payout.unit_payout_cents,
+                cost_cents=TICKET_COST_CENTS,
+                revenue_cents=payout.revenue_cents,
+                profit_cents=payout.revenue_cents - TICKET_COST_CENTS,
             )
-            continue
-
-        if prize.state == "paid":
-            if prize.unit_payout_cents is None:
-                raise ValueError(f"Paid category {source.draw_key}/{category} has no unit payout")
-            draw_results.append(
-                PricedEconomicDraw(
-                    source.draw_key,
-                    source.draw_date,
-                    14,
-                    source.observation_fingerprint_sha256,
-                    source.totals_status,
-                    hits,
-                    ticket_signs,
-                    actual_signs,
-                    category,
-                    "paid",
-                    prize.winner_count,
-                    prize.unit_payout_cents,
-                    75,
-                    prize.unit_payout_cents,
-                    prize.unit_payout_cents - 75,
-                )
-            )
-        elif prize.state == "unpaid":
-            draw_results.append(
-                PricedEconomicDraw(
-                    source.draw_key,
-                    source.draw_date,
-                    14,
-                    source.observation_fingerprint_sha256,
-                    source.totals_status,
-                    hits,
-                    ticket_signs,
-                    actual_signs,
-                    category,
-                    "unpaid",
-                    prize.winner_count,
-                    prize.unit_payout_cents,
-                    75,
-                    0,
-                    -75,
-                )
-            )
-        elif prize.state in {"no_winners", "rollover", "pending"}:
-            draw_results.append(
-                UnpricedEconomicDraw(
-                    source.draw_key,
-                    source.draw_date,
-                    14,
-                    source.observation_fingerprint_sha256,
-                    source.totals_status,
-                    hits,
-                    ticket_signs,
-                    actual_signs,
-                    category,
-                    prize.state,
-                    prize.winner_count,
-                    prize.unit_payout_cents,
-                    75,
-                    "counterfactual_payout_unknown",
-                )
-            )
-        else:
-            raise ValueError(f"Draw {source.draw_key} has unsupported prize state: {prize.state!r}")
+        )
 
     ordered_results = tuple(
         sorted(draw_results, key=lambda result: (result.draw_date, result.draw_key))

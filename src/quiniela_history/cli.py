@@ -140,6 +140,44 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def fetch_results(parser: argparse.ArgumentParser, args: argparse.Namespace, db: Database) -> None:
+    """Import draws from the selected provider and report skipped manifest entries."""
+    if args.provider == "quinielaresultados":
+        if args.dates_file is None:
+            parser.error("--dates-file is required for provider quinielaresultados")
+        result = QuinielaResultadosIngestor(db, args.raw_dir).ingest_manifest(
+            args.dates_file,
+            start_date=parse_date(args.start_date),
+            end_date=parse_date(args.end_date),
+            limit=args.limit,
+            refresh=args.refresh,
+            continue_on_error=args.continue_on_error,
+        )
+        count = result.ingested_count
+        for failure in result.failures:
+            print(
+                "Skipped "
+                f"{failure.source.season}/J{failure.source.jornada}/"
+                f"{failure.source.draw_date.isoformat()}: "
+                f"{failure.error_type}: {failure.message}"
+            )
+    else:
+        if args.dates_file is not None:
+            parser.error("--dates-file is only valid for provider quinielaresultados")
+        if args.continue_on_error:
+            parser.error("--continue-on-error is only valid for provider quinielaresultados")
+
+        provider = QuinielaFutbolIngestor if args.provider == "quinielafutbol" else SelaeIngestor
+        count = provider(db, args.raw_dir).ingest(
+            start_date=parse_date(args.start_date),
+            end_date=parse_date(args.end_date),
+            limit=args.limit,
+            refresh=args.refresh,
+        )
+
+    print(f"Ingested {count} draws from provider {args.provider}")
+
+
 def main() -> None:
     """Dispatch the selected research command."""
     parser = build_parser()
@@ -164,48 +202,7 @@ def main() -> None:
         )
         print(f"Ingested {count} SELAE draws")
     elif args.command == "fetch-results":
-        if args.provider == "quinielafutbol":
-            if args.dates_file is not None:
-                parser.error("--dates-file is only valid for provider quinielaresultados")
-            if args.continue_on_error:
-                parser.error("--continue-on-error is only valid for provider quinielaresultados")
-            count = QuinielaFutbolIngestor(db, args.raw_dir).ingest(
-                start_date=parse_date(args.start_date),
-                end_date=parse_date(args.end_date),
-                limit=args.limit,
-                refresh=args.refresh,
-            )
-        elif args.provider == "selae":
-            if args.dates_file is not None:
-                parser.error("--dates-file is only valid for provider quinielaresultados")
-            if args.continue_on_error:
-                parser.error("--continue-on-error is only valid for provider quinielaresultados")
-            count = SelaeIngestor(db, args.raw_dir).ingest(
-                start_date=parse_date(args.start_date),
-                end_date=parse_date(args.end_date),
-                limit=args.limit,
-                refresh=args.refresh,
-            )
-        else:
-            if args.dates_file is None:
-                parser.error("--dates-file is required for provider quinielaresultados")
-            ingest_result = QuinielaResultadosIngestor(db, args.raw_dir).ingest_manifest(
-                args.dates_file,
-                start_date=parse_date(args.start_date),
-                end_date=parse_date(args.end_date),
-                limit=args.limit,
-                refresh=args.refresh,
-                continue_on_error=args.continue_on_error,
-            )
-            count = ingest_result.ingested_count
-            for failure in ingest_result.failures:
-                print(
-                    "Skipped "
-                    f"{failure.source.season}/J{failure.source.jornada}/"
-                    f"{failure.source.draw_date.isoformat()}: "
-                    f"{failure.error_type}: {failure.message}"
-                )
-        print(f"Ingested {count} draws from provider {args.provider}")
+        fetch_results(parser, args, db)
     elif args.command == "fetch-football-data":
         count = FootballDataIngestor(db, args.raw_dir).ingest(
             args.seasons, args.divisions, refresh=args.refresh

@@ -23,11 +23,12 @@ from quiniela_history.economics import (
     EligibleEconomicDrawSource,
     ExcludedEconomicDraw,
     KnownPrizeState,
+    UnknownPayout,
     UnknownPrizeState,
     UnpricedReason,
     economic_selection_fingerprint,
     load_economic_draw_sources,
-    prize_for,
+    payout_for_hits,
 )
 from quiniela_history.forecasting.market import MarketFavoriteModel
 from quiniela_history.models import PrizeCategory, SettlementTotalsStatus, Sign
@@ -286,71 +287,32 @@ def _price_ticket(
     log_probability: float,
     actual_signs: tuple[Sign, ...],
 ) -> PortfolioTicketResult:
-    """Resolve a ticket's hits and payout from the recorded prize categories."""
+    """Score a portfolio column and attach its settlement for reporting."""
     signs = cast(tuple[Sign, ...], raw_signs)
     hits = sum(predicted == actual for predicted, actual in zip(signs, actual_signs, strict=True))
-    if hits < 10:
-        return PricedPortfolioTicket(
-            column_index,
-            signs,
-            log_probability,
-            hits,
-            None,
-            None,
-            None,
-            None,
-            0,
-        )
-    category = cast(PrizeCategory, str(hits))
-    prize = prize_for(source, category)
-    if prize is None:
+    payout = payout_for_hits(source, hits)
+    if isinstance(payout, UnknownPayout):
         return UnpricedPortfolioTicket(
-            column_index,
-            signs,
-            log_probability,
-            hits,
-            category,
-            None,
-            None,
-            None,
-            "missing_prize_category",
+            column_index=column_index,
+            signs=signs,
+            log_probability=log_probability,
+            hits=hits,
+            prize_category=payout.prize_category,
+            prize_state=payout.prize_state,
+            winner_count=payout.winner_count,
+            unit_payout_cents=payout.unit_payout_cents,
+            reason=payout.reason,
         )
-    if prize.state == "paid":
-        if prize.unit_payout_cents is None:
-            raise ValueError(f"Paid category {source.draw_key}/{category} has no unit payout")
-        return PricedPortfolioTicket(
-            column_index,
-            signs,
-            log_probability,
-            hits,
-            category,
-            "paid",
-            prize.winner_count,
-            prize.unit_payout_cents,
-            prize.unit_payout_cents,
-        )
-    if prize.state == "unpaid":
-        return PricedPortfolioTicket(
-            column_index,
-            signs,
-            log_probability,
-            hits,
-            category,
-            "unpaid",
-            prize.winner_count,
-            prize.unit_payout_cents,
-            0,
-        )
-    return UnpricedPortfolioTicket(
-        column_index,
-        signs,
-        log_probability,
-        hits,
-        category,
-        prize.state,
-        prize.winner_count,
-        prize.unit_payout_cents,
-        "counterfactual_payout_unknown",
+    return PricedPortfolioTicket(
+        column_index=column_index,
+        signs=signs,
+        log_probability=log_probability,
+        hits=hits,
+        prize_category=payout.prize_category,
+        prize_state=payout.prize_state,
+        winner_count=payout.winner_count,
+        unit_payout_cents=payout.unit_payout_cents,
+        revenue_cents=payout.revenue_cents,
     )
 
 

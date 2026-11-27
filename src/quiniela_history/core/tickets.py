@@ -101,7 +101,7 @@ def uncertainty_multiple_plan(
     doubles: int,
     triples: int,
 ) -> MultiplePlan:
-    """Allocate doubles and triples to the most uncertain matches."""
+    """Expand doubles and triples on uncertain matches into probability-ranked columns."""
     if doubles < 0 or triples < 0:
         raise ValueError("doubles and triples must be non-negative")
     if doubles + triples > len(probabilities):
@@ -144,22 +144,19 @@ def uncertainty_multiple_plan(
         )
         probability_by_sign.append(dict(zip(SIGNS, match_probabilities, strict=True)))
 
-    tickets = tuple(
-        sorted(
-            (
-                Ticket(
-                    signs=signs,
-                    log_probability=sum(
-                        math.log(probability_by_sign[index][sign])
-                        for index, sign in enumerate(signs)
-                    ),
-                )
-                for signs in product(*(match.included_signs for match in matches))
-            ),
-            key=lambda ticket: (
-                -ticket.log_probability,
-                tuple(SIGN_ORDER[sign] for sign in ticket.signs),
-            ),
+    tickets: list[Ticket] = []
+    choices = (match.included_signs for match in matches)
+    for signs in product(*choices):
+        log_probability = sum(
+            math.log(probabilities_for_match[sign])
+            for probabilities_for_match, sign in zip(probability_by_sign, signs, strict=True)
+        )
+        tickets.append(Ticket(signs=signs, log_probability=log_probability))
+
+    tickets.sort(
+        key=lambda ticket: (
+            -ticket.log_probability,
+            tuple(SIGN_ORDER[sign] for sign in ticket.signs),
         )
     )
     expected_count = (2**doubles) * (3**triples)
@@ -173,7 +170,7 @@ def uncertainty_multiple_plan(
         triples=triples,
         column_count=expected_count,
         matches=tuple(matches),
-        tickets=tickets,
+        tickets=tuple(tickets),
     )
 
 
