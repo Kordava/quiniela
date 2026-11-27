@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quiniela-history-mvp"
+version = "0.1.0"
+description = "Historical La Quiniela ingestion, odds matching and baseline backtesting"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "beautifulsoup4>=4.12,<5",
+  "requests>=2.32,<3",
+  "scikit-learn>=1.9,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+  "mypy==2.3.0",
+  "pre-commit==4.6.0",
+  "pytest>=8.3,<9",
+  "ruff==0.16.1",
+]
+
+[project.scripts]
+quiniela-history = "quiniela_history.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+strict = true
+pretty = true
+show_error_codes = true

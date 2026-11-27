@@ -1,0 +1,20 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.1
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        types_or: [python, pyi]
+      - id: ruff-format
+        types_or: [python, pyi]
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.3.0
+    hooks:
+      - id: mypy
+        args: [src, --python-executable=python]
+        pass_filenames: false
+        always_run: true
+        additional_dependencies:
+          - "beautifulsoup4==4.15.0"
+          - "requests==2.34.2"
+          - "scikit-learn==1.9.0"
